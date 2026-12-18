@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-PiQAw8+XBaNwWjxZDP/G+UBlP2Fk6UneKNLbn/aowQ8=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Kompass</title>
+<!-- Öffentlicher Lader: enthält keine Daten. Holt eine verschlüsselte Datei aus einem privaten Repo und entschlüsselt sie im Browser. -->
+<style id="lader-stil">
+  html,body{margin:0;background:#E9E8E4;color:#232323;font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+  form{max-width:340px;margin:18vh auto 0;padding:24px;display:grid;gap:14px}
+  h1{margin:0;font-size:15px;font-weight:600;letter-spacing:.02em}
+  label{display:grid;gap:6px;font-size:13px;color:#6A6A66}
+  input{font:16px system-ui,sans-serif;padding:11px 12px;border:1px solid #DDDBD5;border-radius:10px;background:#F6F5F2;color:#232323}
+  button{font:15px system-ui,sans-serif;padding:11px;border:0;border-radius:10px;background:#232323;color:#fff;cursor:pointer}
+  button:disabled{opacity:.5}
+  #vergessen{background:none;color:#6A6A66;font-size:13px;padding:4px;text-decoration:underline}
+  #meldung{min-height:1.4em;margin:0;font-size:13px;color:#A33A2D}
+  .unsichtbar{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</head>
+<body>
+<form id="formular">
+  <h1>Kompass</h1>
+  <input class="unsichtbar" type="text" name="username" autocomplete="username" value="kompass" tabindex="-1" aria-hidden="true">
+  <label id="token-feld">Token (nur beim ersten Mal)<input id="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+  <label>Passphrase<input id="passphrase" name="password" type="password" autocomplete="current-password" required></label>
+  <button id="oeffnen">Öffnen</button>
+  <p id="meldung" role="status"></p>
+  <button type="button" id="vergessen" hidden>Token auf diesem Gerät löschen</button>
+</form>
+<script>
+"use strict";
+const QUELLE = "https://api.github.com/repos/basti-xy/kompass-daten/contents/k.bin";
+const SPEICHER = "kompass.token";
+const SPERRE_VERSTECKT_MS = 60 * 1000;     // nach 1 min im Hintergrund sperren
+const SPERRE_UNTAETIG_MS = 10 * 60 * 1000; // nach 10 min ohne Eingabe sperren
+const $ = id => document.getElementById(id);
+const melden = t => { $("meldung").textContent = t; $("oeffnen").disabled = false; };
+
+function feldZeigen() {
+  const hat = !!localStorage.getItem(SPEICHER);
+  $("token-feld").hidden = hat;
+  $("vergessen").hidden = !hat;
+}
+feldZeigen();
+$("vergessen").addEventListener("click", () => { localStorage.removeItem(SPEICHER); feldZeigen(); melden(""); });
+
+$("formular").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  melden("");
+  $("oeffnen").disabled = true;
+  const pw = $("passphrase").value.normalize("NFC");
+  $("passphrase").value = "";
+  const neu = !localStorage.getItem(SPEICHER);
+  const token = neu ? $("token").value.trim() : localStorage.getItem(SPEICHER);
+  if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token)) return melden("Token fehlt oder hat ein falsches Format.");
+  let datei;
+  try {
+    const r = await fetch(QUELLE, {cache: "no-store", referrerPolicy: "no-referrer", credentials: "omit",
+      headers: {Authorization: "Bearer " + token, Accept: "application/vnd.github.raw", "X-GitHub-Api-Version": "2022-11-28"}});
+    if (r.status === 401 || r.status === 403 || r.status === 404) return melden("Token abgelehnt (abgelaufen oder ohne Zugriff).");
+    if (!r.ok) return melden("Abruf fehlgeschlagen (" + r.status + ").");
+    datei = new Uint8Array(await r.arrayBuffer());
+  } catch { return melden("Keine Verbindung."); }
+  if (neu) { localStorage.setItem(SPEICHER, token); $("token").value = ""; feldZeigen(); }
+
+  const kennung = String.fromCharCode(...datei.subarray(0, 4));
+  if (kennung !== "KMP1") return melden("Unbekanntes Dateiformat.");
+  const kopf = datei.subarray(0, 24), runden = new DataView(datei.buffer, datei.byteOffset).getUint32(4);
+  const salz = datei.subarray(8, 24), iv = datei.subarray(24, 36), geheim = datei.subarray(36);
+  melden("Entschlüssele …"); $("oeffnen").disabled = true;
+  let roh;
+  try {
+    const basis = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
+    const schluessel = await crypto.subtle.deriveKey({name: "PBKDF2", hash: "SHA-256", salt: salz, iterations: runden},
+      basis, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
+    roh = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv, additionalData: kopf}, schluessel, geheim));
+  } catch { return melden("Passphrase falsch."); }
+  const n = new DataView(roh.buffer).getUint32(0);
+  const text = await new Response(new Blob([roh.subarray(4, 4 + n)]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  roh.fill(0);
+  starten(JSON.parse(text));
+});
+
+function sperren() { location.reload(); }
+
+function starten(paket) {
+  const stil = document.createElement("style");
+  stil.textContent = paket.css;
+  $("lader-stil").replaceWith(stil);
+  document.body.innerHTML = paket.html;
+  window.KOMPASS = Object.freeze({sperren});
+  const url = URL.createObjectURL(new Blob([paket.js], {type: "text/javascript"}));
+  const s = document.createElement("script");
+  s.src = url;
+  s.onload = () => URL.revokeObjectURL(url);
+  document.body.append(s);
+  wachen();
+}
+
+// Auto-Sperre: im Hintergrund sofort verdecken (App-Umschalter zeigt sonst ein Bild der Seite),
+// nach 1 min im Hintergrund oder 10 min ohne Eingabe neu laden = alles aus dem Speicher weg.
+function wachen() {
+  let weg = 0, zuletzt = Date.now();
+  const wurzel = document.documentElement;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { weg = Date.now(); wurzel.style.visibility = "hidden"; }
+    else if (Date.now() - weg > SPERRE_VERSTECKT_MS) sperren();
+    else wurzel.style.visibility = "";
+  });
+  addEventListener("pageshow", e => { if (e.persisted) sperren(); });
+  for (const t of ["pointerdown", "keydown", "wheel", "touchstart", "scroll"])
+    addEventListener(t, () => { zuletzt = Date.now(); }, {passive: true, capture: true});
+  setInterval(() => { if (Date.now() - zuletzt > SPERRE_UNTAETIG_MS) sperren(); }, 15 * 1000);
+}
+</script>
+</body>
+</html>
