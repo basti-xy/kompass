@@ -3,98 +3,250 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-PiQAw8+XBaNwWjxZDP/G+UBlP2Fk6UneKNLbn/aowQ8=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WHz+Yn6Uz29Rhe7ASfRHhJoJAd0uixz6FExNEL2gxJ0=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kompass">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#E9E8E4">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-512.png">
+<link rel="manifest" href="manifest.webmanifest">
 <title>Kompass</title>
-<!-- Öffentlicher Lader: enthält keine Daten. Holt eine verschlüsselte Datei aus einem privaten Repo und entschlüsselt sie im Browser. -->
+<!-- Öffentlicher Lader: enthält keine Daten. Holt eine verschlüsselte Datei aus einem privaten Repo und entschlüsselt sie im Browser.
+     Auf einem eingerichteten Gerät öffnet ein Passkey (Face ID / Geräte-Code) einen dort verschlüsselt gespeicherten Schlüssel. -->
 <style id="lader-stil">
   html,body{margin:0;background:#E9E8E4;color:#232323;font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
-  form{max-width:340px;margin:18vh auto 0;padding:24px;display:grid;gap:14px}
+  main{max-width:340px;margin:16vh auto 0;padding:24px;display:grid;gap:14px}
+  form,section{display:grid;gap:14px}
+  [hidden]{display:none!important}
   h1{margin:0;font-size:15px;font-weight:600;letter-spacing:.02em}
+  p{margin:0;font-size:14px;color:#4A4A47}
   label{display:grid;gap:6px;font-size:13px;color:#6A6A66}
   input{font:16px system-ui,sans-serif;padding:11px 12px;border:1px solid #DDDBD5;border-radius:10px;background:#F6F5F2;color:#232323}
-  button{font:15px system-ui,sans-serif;padding:11px;border:0;border-radius:10px;background:#232323;color:#fff;cursor:pointer}
+  button{font:15px system-ui,sans-serif;padding:12px;border:0;border-radius:10px;background:#232323;color:#fff;cursor:pointer}
   button:disabled{opacity:.5}
-  #vergessen{background:none;color:#6A6A66;font-size:13px;padding:4px;text-decoration:underline}
+  button.leise{background:none;color:#6A6A66;font-size:13px;padding:4px;text-decoration:underline}
   #meldung{min-height:1.4em;margin:0;font-size:13px;color:#A33A2D}
   .unsichtbar{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
 </head>
 <body>
-<form id="formular">
+<main>
   <h1>Kompass</h1>
-  <input class="unsichtbar" type="text" name="username" autocomplete="username" value="kompass" tabindex="-1" aria-hidden="true">
-  <label id="token-feld">Token (nur beim ersten Mal)<input id="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
-  <label>Passphrase<input id="passphrase" name="password" type="password" autocomplete="current-password" required></label>
-  <button id="oeffnen">Öffnen</button>
+  <section id="faceid" hidden>
+    <button id="faceid-los" type="button">Mit Face ID öffnen</button>
+    <button id="zur-passphrase" type="button" class="leise">Mit Passphrase öffnen</button>
+  </section>
+  <form id="formular" hidden>
+    <input class="unsichtbar" type="text" name="username" autocomplete="username" value="kompass" tabindex="-1" aria-hidden="true">
+    <label id="token-feld">Token (nur beim ersten Mal)<input id="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="off"></label>
+    <label>Passphrase<input id="passphrase" name="password" type="password" autocomplete="current-password" required></label>
+    <button id="oeffnen">Öffnen</button>
+    <button id="zur-faceid" type="button" class="leise" hidden>Zurück zu Face ID</button>
+  </form>
+  <section id="einrichten" hidden>
+    <p>Face ID für dieses Gerät einrichten? Dann öffnest du Kompass hier mit Face ID oder dem Geräte-Code.
+       Die Passphrase brauchst du nur noch auf neuen Geräten.</p>
+    <button id="einrichten-ja" type="button">Einrichten</button>
+    <button id="einrichten-nein" type="button" class="leise">Nicht jetzt</button>
+  </section>
   <p id="meldung" role="status"></p>
-  <button type="button" id="vergessen" hidden>Token auf diesem Gerät löschen</button>
-</form>
+  <button type="button" id="zuruecksetzen" class="leise" hidden>Dieses Gerät zurücksetzen</button>
+</main>
 <script>
+(() => {   // eigener Bereich: nichts davon darf mit Namen der App zusammenstoßen
 "use strict";
 const QUELLE = "https://api.github.com/repos/basti-xy/kompass-daten/contents/k.bin";
-const SPEICHER = "kompass.token";
+const TOKEN = "kompass.token";       // ohne Face ID: Token im Gerät (wie bisher)
+const GERAET = "kompass.geraet";     // mit Face ID: Token + Schlüssel, verschlüsselt mit dem Passkey
+const GESPERRT = "kompass.gesperrt"; // nach „Sperren“: Face ID nicht sofort wieder von selbst starten
 const SPERRE_VERSTECKT_MS = 60 * 1000;     // nach 1 min im Hintergrund sperren
 const SPERRE_UNTAETIG_MS = 10 * 60 * 1000; // nach 10 min ohne Eingabe sperren
 const $ = id => document.getElementById(id);
-const melden = t => { $("meldung").textContent = t; $("oeffnen").disabled = false; };
+const b64 = u => btoa(Array.from(u, c => String.fromCharCode(c)).join(""));
+const vonB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const zufall = n => crypto.getRandomValues(new Uint8Array(n));
+const melden = t => { $("meldung").textContent = t; for (const b of document.querySelectorAll("main button")) b.disabled = false; };
+const beschaeftigt = t => { $("meldung").textContent = t; for (const b of document.querySelectorAll("main button")) b.disabled = true; };
+let offen = null;  // nach Passphrase, bis Face ID eingerichtet ist oder abgelehnt wurde
 
-function feldZeigen() {
-  const hat = !!localStorage.getItem(SPEICHER);
-  $("token-feld").hidden = hat;
-  $("vergessen").hidden = !hat;
+function zeigen(teil) {
+  for (const x of ["faceid", "formular", "einrichten"]) $(x).hidden = x !== teil;
+  const g = !!localStorage.getItem(GERAET), t = !!localStorage.getItem(TOKEN);
+  $("token-feld").hidden = t;
+  $("zur-faceid").hidden = !g;
+  $("zuruecksetzen").hidden = !(g || t) || teil === "einrichten";
 }
-feldZeigen();
-$("vergessen").addEventListener("click", () => { localStorage.removeItem(SPEICHER); feldZeigen(); melden(""); });
 
+// ---------- Datei holen und öffnen ----------
+async function holen(token) {
+  let r;
+  try {
+    r = await fetch(QUELLE, {cache: "no-store", referrerPolicy: "no-referrer", credentials: "omit",
+      headers: {Authorization: "Bearer " + token, Accept: "application/vnd.github.raw", "X-GitHub-Api-Version": "2022-11-28"}});
+  } catch { throw new Error("Keine Verbindung."); }
+  if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error("Token abgelehnt (abgelaufen oder ohne Zugriff).");
+  if (!r.ok) throw new Error("Abruf fehlgeschlagen (" + r.status + ").");
+  const d = new Uint8Array(await r.arrayBuffer());
+  if (String.fromCharCode(...d.subarray(0, 4)) !== "KMP1") throw new Error("Unbekanntes Dateiformat.");
+  return {kopf: d.subarray(0, 24), runden: new DataView(d.buffer, d.byteOffset).getUint32(4), salz: d.subarray(8, 24),
+          iv: d.subarray(24, 36), geheim: d.subarray(36)};
+}
+
+async function oeffnen(datei, roh) {
+  const k = await crypto.subtle.importKey("raw", roh, "AES-GCM", false, ["decrypt"]);
+  const klar = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv: datei.iv, additionalData: datei.kopf}, k, datei.geheim));
+  const n = new DataView(klar.buffer).getUint32(0);
+  const text = await new Response(new Blob([klar.subarray(4, 4 + n)]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+  klar.fill(0);
+  return JSON.parse(text);
+}
+
+// ---------- Passkey (Face ID): liefert über die PRF-Erweiterung ein Geheimnis, das nur nach Face ID/Code herauskommt ----------
+async function geraeteSchluessel(prf) {
+  const basis = await crypto.subtle.importKey("raw", prf, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new TextEncoder().encode("kompass-geraet-v1")},
+    basis, {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
+}
+
+async function prfHolen(g) {
+  const c = await navigator.credentials.get({publicKey: {challenge: zufall(32), rpId: location.hostname, userVerification: "required",
+    timeout: 60000, allowCredentials: [{type: "public-key", id: vonB64(g.id)}], extensions: {prf: {eval: {first: vonB64(g.prfSalz)}}}}});
+  const r = c.getClientExtensionResults().prf?.results?.first;
+  if (!r) throw new Error("kein PRF");
+  return new Uint8Array(r);
+}
+
+async function faceIdMoeglich() {
+  if (!window.PublicKeyCredential || !navigator.credentials) return false;
+  try {
+    if (PublicKeyCredential.getClientCapabilities) {
+      const f = await PublicKeyCredential.getClientCapabilities();
+      if (f["extension:prf"] === false) return false;
+    }
+    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch { return false; }
+}
+
+async function mitFaceId(vonSelbst) {
+  beschaeftigt("");
+  let inhalt;
+  try {
+    const g = JSON.parse(localStorage.getItem(GERAET));
+    const k = await geraeteSchluessel(await prfHolen(g));
+    inhalt = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name: "AES-GCM", iv: vonB64(g.iv)}, k, vonB64(g.daten))));
+  } catch (e) {
+    return melden(vonSelbst ? "" : e.name === "NotAllowedError" ? "Abgebrochen." : "Face ID hat nicht geklappt. Notfalls mit Passphrase öffnen.");
+  }
+  try {
+    const datei = await holen(inhalt.token);
+    if (b64(datei.salz) !== inhalt.salz) { zeigen("formular"); return melden("Der Schlüssel wurde am PC geändert. Bitte einmal mit Passphrase öffnen."); }
+    beschaeftigt("Entschlüssele …");
+    const paket = await oeffnen(datei, vonB64(inhalt.schluessel));
+    inhalt = null;
+    starten(paket);
+  } catch (e) {
+    if (e.message.startsWith("Token")) zeigen("formular");
+    melden(e.message.startsWith("Token") ? e.message + " Bitte mit neuem Token und Passphrase öffnen." : e.message);
+  }
+}
+
+// ---------- Passphrase ----------
 $("formular").addEventListener("submit", async ev => {
   ev.preventDefault();
-  melden("");
-  $("oeffnen").disabled = true;
+  beschaeftigt("");
   const pw = $("passphrase").value.normalize("NFC");
   $("passphrase").value = "";
-  const neu = !localStorage.getItem(SPEICHER);
-  const token = neu ? $("token").value.trim() : localStorage.getItem(SPEICHER);
+  const token = localStorage.getItem(TOKEN) || $("token").value.trim();
   if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(token)) return melden("Token fehlt oder hat ein falsches Format.");
-  let datei;
+  let datei, roh, paket;
+  try { datei = await holen(token); } catch (e) { return melden(e.message); }
+  beschaeftigt("Entschlüssele …");
   try {
-    const r = await fetch(QUELLE, {cache: "no-store", referrerPolicy: "no-referrer", credentials: "omit",
-      headers: {Authorization: "Bearer " + token, Accept: "application/vnd.github.raw", "X-GitHub-Api-Version": "2022-11-28"}});
-    if (r.status === 401 || r.status === 403 || r.status === 404) return melden("Token abgelehnt (abgelaufen oder ohne Zugriff).");
-    if (!r.ok) return melden("Abruf fehlgeschlagen (" + r.status + ").");
-    datei = new Uint8Array(await r.arrayBuffer());
-  } catch { return melden("Keine Verbindung."); }
-  if (neu) { localStorage.setItem(SPEICHER, token); $("token").value = ""; feldZeigen(); }
-
-  const kennung = String.fromCharCode(...datei.subarray(0, 4));
-  if (kennung !== "KMP1") return melden("Unbekanntes Dateiformat.");
-  const kopf = datei.subarray(0, 24), runden = new DataView(datei.buffer, datei.byteOffset).getUint32(4);
-  const salz = datei.subarray(8, 24), iv = datei.subarray(24, 36), geheim = datei.subarray(36);
-  melden("Entschlüssele …"); $("oeffnen").disabled = true;
-  let roh;
-  try {
-    const basis = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveKey"]);
-    const schluessel = await crypto.subtle.deriveKey({name: "PBKDF2", hash: "SHA-256", salt: salz, iterations: runden},
-      basis, {name: "AES-GCM", length: 256}, false, ["decrypt"]);
-    roh = new Uint8Array(await crypto.subtle.decrypt({name: "AES-GCM", iv, additionalData: kopf}, schluessel, geheim));
+    const basis = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
+    roh = new Uint8Array(await crypto.subtle.deriveBits({name: "PBKDF2", hash: "SHA-256", salt: datei.salz, iterations: datei.runden}, basis, 256));
+    paket = await oeffnen(datei, roh);
   } catch { return melden("Passphrase falsch."); }
-  const n = new DataView(roh.buffer).getUint32(0);
-  const text = await new Response(new Blob([roh.subarray(4, 4 + n)]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
-  roh.fill(0);
-  starten(JSON.parse(text));
+  $("token").value = "";
+  offen = {token, roh, salz: b64(datei.salz), paket, g: null};
+  if (await faceIdMoeglich()) { zeigen("einrichten"); melden(""); }
+  else ohneFaceId();
 });
 
-function sperren() { location.reload(); }
+function ohneFaceId() {
+  if (!localStorage.getItem(GERAET)) localStorage.setItem(TOKEN, offen.token);
+  const p = offen.paket;
+  offen.roh.fill(0); offen = null;
+  starten(p);
+}
+
+// ---------- Face ID einrichten (zwei Schritte, falls das Gerät beim Anlegen noch kein Geheimnis liefert) ----------
+$("einrichten-ja").addEventListener("click", async () => {
+  beschaeftigt("");
+  try {
+    let prf = null;
+    if (!offen.g) {
+      const prfSalz = zufall(32);
+      const c = await navigator.credentials.create({publicKey: {
+        rp: {name: "Kompass", id: location.hostname},
+        user: {id: zufall(16), name: "kompass", displayName: "Kompass " + new Date().toLocaleDateString("de-DE")},
+        challenge: zufall(32), timeout: 60000,
+        pubKeyCredParams: [{type: "public-key", alg: -7}, {type: "public-key", alg: -257}],
+        authenticatorSelection: {authenticatorAttachment: "platform", residentKey: "required", userVerification: "required"},
+        extensions: {prf: {eval: {first: prfSalz}}}}});
+      const ext = c.getClientExtensionResults().prf;
+      if (!ext || ext.enabled === false) { melden("Dieses Gerät kann Face ID hier nicht als Schlüssel nutzen."); return setTimeout(ohneFaceId, 2500); }
+      offen.g = {id: b64(new Uint8Array(c.rawId)), prfSalz: b64(prfSalz)};
+      if (ext.results?.first) prf = new Uint8Array(ext.results.first);
+      else { $("einrichten-ja").textContent = "Face ID bestätigen"; return melden("Fast fertig: einmal mit Face ID bestätigen."); }
+    }
+    if (!prf) prf = await prfHolen(offen.g);
+    const k = await geraeteSchluessel(prf);
+    const iv = zufall(12);
+    const daten = new Uint8Array(await crypto.subtle.encrypt({name: "AES-GCM", iv}, k,
+      new TextEncoder().encode(JSON.stringify({token: offen.token, schluessel: b64(offen.roh), salz: offen.salz}))));
+    localStorage.setItem(GERAET, JSON.stringify({...offen.g, iv: b64(iv), daten: b64(daten)}));
+    localStorage.removeItem(TOKEN);
+    const p = offen.paket;
+    offen.roh.fill(0); offen = null;
+    starten(p);
+  } catch (e) {
+    melden(e.name === "NotAllowedError" ? "Abgebrochen. Noch einmal versuchen oder „Nicht jetzt“." : "Einrichten hat nicht geklappt.");
+  }
+});
+$("einrichten-nein").addEventListener("click", ohneFaceId);
+
+// ---------- Umschalten, Zurücksetzen, Start ----------
+$("faceid-los").addEventListener("click", () => mitFaceId(false));
+$("zur-passphrase").addEventListener("click", () => { zeigen("formular"); melden(""); });
+$("zur-faceid").addEventListener("click", () => { zeigen("faceid"); melden(""); });
+$("zuruecksetzen").addEventListener("click", () => {
+  if (!confirm("Token und Face-ID-Schlüssel auf diesem Gerät löschen? Danach braucht es Token und Passphrase.")) return;
+  localStorage.removeItem(TOKEN); localStorage.removeItem(GERAET);
+  zeigen("formular"); melden("Zurückgesetzt. Den Passkey „Kompass“ kannst du in der App Passwörter löschen.");
+});
+
+if (localStorage.getItem(GERAET)) {
+  zeigen("faceid");
+  if (!sessionStorage.getItem(GESPERRT)) mitFaceId(true);   // von selbst versuchen; klappt das nicht, bleibt der Knopf
+} else zeigen("formular");
+sessionStorage.removeItem(GESPERRT);
+
+// ---------- App starten, Sperre ----------
+function sperren(vonSelbst) {
+  if (!vonSelbst) sessionStorage.setItem(GESPERRT, "1");
+  location.reload();
+}
 
 function starten(paket) {
   const stil = document.createElement("style");
   stil.textContent = paket.css;
   $("lader-stil").replaceWith(stil);
   document.body.innerHTML = paket.html;
-  window.KOMPASS = Object.freeze({sperren});
+  window.KOMPASS = Object.freeze({sperren: () => sperren(false)});
   const url = URL.createObjectURL(new Blob([paket.js], {type: "text/javascript"}));
   const s = document.createElement("script");
   s.src = url;
@@ -104,20 +256,21 @@ function starten(paket) {
 }
 
 // Auto-Sperre: im Hintergrund sofort verdecken (App-Umschalter zeigt sonst ein Bild der Seite),
-// nach 1 min im Hintergrund oder 10 min ohne Eingabe neu laden = alles aus dem Speicher weg.
+// nach 1 min im Hintergrund (dann beim Zurückkommen gleich Face ID) oder 10 min ohne Eingabe neu laden = alles aus dem Speicher weg.
 function wachen() {
   let weg = 0, zuletzt = Date.now();
   const wurzel = document.documentElement;
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) { weg = Date.now(); wurzel.style.visibility = "hidden"; }
-    else if (Date.now() - weg > SPERRE_VERSTECKT_MS) sperren();
+    else if (Date.now() - weg > SPERRE_VERSTECKT_MS) sperren(true);
     else wurzel.style.visibility = "";
   });
-  addEventListener("pageshow", e => { if (e.persisted) sperren(); });
+  addEventListener("pageshow", e => { if (e.persisted) sperren(true); });
   for (const t of ["pointerdown", "keydown", "wheel", "touchstart", "scroll"])
     addEventListener(t, () => { zuletzt = Date.now(); }, {passive: true, capture: true});
-  setInterval(() => { if (Date.now() - zuletzt > SPERRE_UNTAETIG_MS) sperren(); }, 15 * 1000);
+  setInterval(() => { if (Date.now() - zuletzt > SPERRE_UNTAETIG_MS) sperren(false); }, 15 * 1000);
 }
+})();
 </script>
 </body>
 </html>
