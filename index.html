@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eiUas1mxdZLPhztUw3WCnaGK6wtl/fy9B2Pss8O8bWA=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-52RcmzGptk9LaPzhKTxDFUVwBxlcdSTFjM3kczjB5KI=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -246,13 +246,24 @@ function starten(paket) {
   stil.textContent = paket.css;
   $("lader-stil").replaceWith(stil);
   document.body.innerHTML = paket.html;
-  window.KOMPASS = Object.freeze({sperren: () => sperren(false)});
+  window.KOMPASS = Object.freeze({sperren: () => sperren(false), faceId: !!localStorage.getItem(GERAET), bestaetigen});
   const url = URL.createObjectURL(new Blob([paket.js], {type: "text/javascript"}));
   const s = document.createElement("script");
   s.src = url;
   s.onload = () => URL.revokeObjectURL(url);
   document.body.append(s);
   wachen();
+}
+
+// Face ID nur zur Bestätigung (z. B. bevor die App Verdecktes zeigt): true nur, wenn das Gerät Face ID/Code geprüft hat (UV-Bit).
+// Direkt im Klick aufrufen (iOS verlangt eine Berührung für Face ID).
+function bestaetigen() {
+  const g = JSON.parse(localStorage.getItem(GERAET) || "null");
+  if (!g) return Promise.resolve(false);
+  return navigator.credentials.get({publicKey: {challenge: zufall(32), rpId: location.hostname, userVerification: "required",
+    timeout: 60000, allowCredentials: [{type: "public-key", id: vonB64(g.id)}]}})
+    .then(c => !!c && (new Uint8Array(c.response.authenticatorData)[32] & 4) === 4)
+    .catch(() => false);
 }
 
 // Auto-Sperre: im Hintergrund sofort verdecken (App-Umschalter zeigt sonst ein Bild der Seite),
