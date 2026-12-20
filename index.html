@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WHz+Yn6Uz29Rhe7ASfRHhJoJAd0uixz6FExNEL2gxJ0=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-eiUas1mxdZLPhztUw3WCnaGK6wtl/fy9B2Pss8O8bWA=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -266,6 +266,12 @@ function wachen() {
     else wurzel.style.visibility = "";
   });
   addEventListener("pageshow", e => { if (e.persisted) sperren(true); });
+  // zusätzlich verdecken, wenn iOS doch ein Signal schickt (das Vorschaubild für den App-Wechsel entsteht oft vorher)
+  addEventListener("pagehide", () => { wurzel.style.visibility = "hidden"; });
+  if (matchMedia("(pointer: coarse)").matches) {   // nur Handy/iPad: am PC würde jeder Fensterwechsel die Seite verdecken
+    addEventListener("blur", () => { wurzel.style.visibility = "hidden"; });
+    addEventListener("focus", () => { if (!document.hidden) wurzel.style.visibility = ""; });
+  }
   for (const t of ["pointerdown", "keydown", "wheel", "touchstart", "scroll"])
     addEventListener(t, () => { zuletzt = Date.now(); }, {passive: true, capture: true});
   setInterval(() => { if (Date.now() - zuletzt > SPERRE_UNTAETIG_MS) sperren(false); }, 15 * 1000);
