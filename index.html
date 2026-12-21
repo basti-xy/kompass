@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-52RcmzGptk9LaPzhKTxDFUVwBxlcdSTFjM3kczjB5KI=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-tGgdf4SeUScLeWWhJKaZnhJjs86Rilw+lQfcdNmro5I=' blob:; style-src 'unsafe-inline'; connect-src https://api.github.com; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -145,9 +145,9 @@ async function mitFaceId(vonSelbst) {
     const datei = await holen(inhalt.token);
     if (b64(datei.salz) !== inhalt.salz) { zeigen("formular"); return melden("Der Schlüssel wurde am PC geändert. Bitte einmal mit Passphrase öffnen."); }
     beschaeftigt("Entschlüssele …");
-    const paket = await oeffnen(datei, vonB64(inhalt.schluessel));
+    const paket = await oeffnen(datei, vonB64(inhalt.schluessel)), tk = inhalt.token;
     inhalt = null;
-    starten(paket);
+    starten(paket, tk);
   } catch (e) {
     if (e.message.startsWith("Token")) zeigen("formular");
     melden(e.message.startsWith("Token") ? e.message + " Bitte mit neuem Token und Passphrase öffnen." : e.message);
@@ -178,9 +178,9 @@ $("formular").addEventListener("submit", async ev => {
 
 function ohneFaceId() {
   if (!localStorage.getItem(GERAET)) localStorage.setItem(TOKEN, offen.token);
-  const p = offen.paket;
+  const p = offen.paket, tk = offen.token;
   offen.roh.fill(0); offen = null;
-  starten(p);
+  starten(p, tk);
 }
 
 // ---------- Face ID einrichten (zwei Schritte, falls das Gerät beim Anlegen noch kein Geheimnis liefert) ----------
@@ -210,9 +210,9 @@ $("einrichten-ja").addEventListener("click", async () => {
       new TextEncoder().encode(JSON.stringify({token: offen.token, schluessel: b64(offen.roh), salz: offen.salz}))));
     localStorage.setItem(GERAET, JSON.stringify({...offen.g, iv: b64(iv), daten: b64(daten)}));
     localStorage.removeItem(TOKEN);
-    const p = offen.paket;
+    const p = offen.paket, tk = offen.token;
     offen.roh.fill(0); offen = null;
-    starten(p);
+    starten(p, tk);
   } catch (e) {
     melden(e.name === "NotAllowedError" ? "Abgebrochen. Noch einmal versuchen oder „Nicht jetzt“." : "Einrichten hat nicht geklappt.");
   }
@@ -241,12 +241,31 @@ function sperren(vonSelbst) {
   location.reload();
 }
 
-function starten(paket) {
+// Für die App: weitere Dateien aus demselben privaten Repo holen und dort einen Lauf (Workflow) starten/abfragen.
+// Der Token bleibt hier im Lader; die App bekommt nur diese Funktionen. Nur einfache Dateinamen sind erlaubt.
+const ORDNER = QUELLE.slice(0, QUELLE.lastIndexOf("/") + 1), REPO = QUELLE.slice(0, QUELLE.indexOf("/contents/"));
+const NAME = /^[a-z0-9][a-z0-9._-]{0,39}$/;
+function zugriff(token) {
+  const kopf = typ => ({Authorization: "Bearer " + token, Accept: typ, "X-GitHub-Api-Version": "2022-11-28"});
+  const ruf = (url, opt) => fetch(url, {cache: "no-store", referrerPolicy: "no-referrer", credentials: "omit", ...opt});
+  const pruefe = n => { if (!NAME.test(n)) throw new Error("Name"); return n; };
+  return {
+    datei: async n => { const r = await ruf(ORDNER + pruefe(n), {headers: kopf("application/vnd.github.raw")});
+      if (!r.ok) throw new Error("Abruf " + r.status); return new Uint8Array(await r.arrayBuffer()); },
+    laufStarten: async n => (await ruf(REPO + "/actions/workflows/" + pruefe(n) + "/dispatches", {method: "POST",
+      headers: {...kopf("application/vnd.github+json"), "Content-Type": "application/json"}, body: JSON.stringify({ref: "main"})})).status,
+    laeufe: async n => { const r = await ruf(REPO + "/actions/workflows/" + pruefe(n) + "/runs?per_page=5", {headers: kopf("application/vnd.github+json")});
+      if (!r.ok) return {fehler: r.status};
+      return {laeufe: ((await r.json()).workflow_runs || []).map(x => ({status: x.status, ergebnis: x.conclusion, start: x.created_at}))}; },
+  };
+}
+
+function starten(paket, token) {
   const stil = document.createElement("style");
   stil.textContent = paket.css;
   $("lader-stil").replaceWith(stil);
   document.body.innerHTML = paket.html;
-  window.KOMPASS = Object.freeze({sperren: () => sperren(false), faceId: !!localStorage.getItem(GERAET), bestaetigen});
+  window.KOMPASS = Object.freeze({sperren: () => sperren(false), faceId: !!localStorage.getItem(GERAET), bestaetigen, ...zugriff(token)});
   const url = URL.createObjectURL(new Blob([paket.js], {type: "text/javascript"}));
   const s = document.createElement("script");
   s.src = url;
